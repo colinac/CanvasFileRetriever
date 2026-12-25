@@ -15,6 +15,7 @@ DATETIME_FORMAT = '%A, %d %b %Y %I:%M %p'
 
 access_token = os.getenv("ACCESS_TOKEN")
 headers = {"Authorization": f"Bearer {access_token}"}
+params = {"per_page": "9999"}
 if len(sys.argv) < 2:
     print("Not enough arguments. Usage: python script.py [No. of days prior]")
     sys.exit()
@@ -48,7 +49,7 @@ all_successful = True
 for course in courses:
     print(f"==={course['course_code']}===")
     url = f"https://canvas.nus.edu.sg/api/v1/courses/{course['id']}/files"
-    response = requests.get(url, headers=headers)
+    response = requests.get(url, headers=headers, params=params)
     if not response.ok:
         print(f"Error: Failed to retrieve files for {course['course_code']}")
         all_successful = False
