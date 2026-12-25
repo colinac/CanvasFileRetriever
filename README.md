@@ -1,4 +1,4 @@
-# CanvasFileRetriever: A tool for retrieving files from Canvas
+# CanvasFileRetriever
 CanvasFileRetriever is a utility that fetches files for your Canvas courses.
 
 ## Features
