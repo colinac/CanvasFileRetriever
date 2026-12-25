@@ -21,11 +21,29 @@ class Metrics:
         self.file_updated_count = 0
         self.file_downloaded_count = 0
 
+# Configuration
+class Settings:
+    def __init__(self) -> None:
+        self.access_token = ""
 
+class DownloadRecord:
+    def __init__(self, id, updated_at) -> None:
+        self.id = id
+        self.updated_at: datetime.datetime = updated_at
+
+    @classmethod
+    def of(cls, data):
+        return DownloadRecord(data['id'], iso_to_datetime(data['updated_at']))
+
+    def serialise(self):
+        return {'id': self.id, 'updated_at':self.updated_at}
+
+
+# Buffer that is serialised for saving
 class Buffer:
     def __init__(self, successful_retrieves, courses):
         # list of downloaded course files
-        self.successful_retrieves = successful_retrieves
+        self.successful_retrieves: dict[str, DownloadRecord] = successful_retrieves
 
         # list of courses to sync with Canvas
         self.courses = courses
@@ -33,9 +51,10 @@ class Buffer:
     @classmethod
     def of(cls, data):
         # load from json data
-        successful_retrieves = {}
-        for retrieve in data['successful_retrieves']:
-            successful_retrieves[retrieve['id']] = retrieve
+        successful_retrieves: dict[str, DownloadRecord] = {}
+        records: list[DownloadRecord] = [DownloadRecord.of(retrieve) for retrieve in data['successful_retrieves']]
+        for record in records:
+            successful_retrieves[record.id] = record
         courses = data['courses']
         return Buffer(successful_retrieves, courses)
     
@@ -43,9 +62,10 @@ class Buffer:
         # returns json string
         return {
                 "courses": self.courses,
-                "successful_retrieves": list(self.successful_retrieves.values())
+                "successful_retrieves": [record.serialise() for record in self.successful_retrieves.values()]
             }
 
+# Class for saving
 class Saver:
     def __init__(self) -> None:
         pass
@@ -61,6 +81,28 @@ class Saver:
             data = json.load(f)
             return Buffer.of(data)
 
+
+class CanvasFileObject:
+    def __init__(self, id, display_name, created_at, url, updated_at, locked, hidden, locked_for_user) -> None:
+        self.created_at = self.created_at
+        self.id = id
+        self.display_name = display_name
+        self.created_at: datetime.datetime = created_at
+        self.url = url
+        self.updated_at: datetime.datetime = updated_at 
+        self.locked = locked
+        self.hidden = hidden
+        self.locked_for_user = locked_for_user
+
+    @classmethod
+    def of(cls, data):
+        # created_at, updated_at from api are iso strings. to convert*
+        return CanvasFileObject(data['id'], data['display_name'], iso_to_datetime(data['created_at']), data['url'], iso_to_datetime(data['updated_at']), data['locked'], data['hidden'], data['locked_for_user'])
+
+class CanvasCourseObject:
+    def __init__(self, course_id, course_code) -> None:
+        self.course_id = course_id
+        self.course_code = course_code
 access_token = os.getenv("ACCESS_TOKEN")
 headers = {"Authorization": f"Bearer {access_token}"}
 params = {"per_page": "9999"}
@@ -69,11 +111,28 @@ if len(sys.argv) < 2:
     sys.exit()
 days_prior = int(sys.argv[1])
 
+def fetch(url):
+    access_token = os.getenv("ACCESS_TOKEN")
+    headers = {"Authorization": f"Bearer {access_token}"}
+    params = {"per_page": "9999"}   
+    return requests.get(url, headers=headers, params=params)
+
+def iso_to_datetime(iso_string: str) -> datetime.datetime:
+    return datetime.datetime.fromisoformat(iso_string)
+
 def local_to_utc(local_datetime: datetime.datetime) -> datetime.datetime:
     return local_datetime.astimezone(tz=datetime.timezone.utc)
 
 def utc_to_local(utc_datetime: datetime.datetime) -> datetime.datetime:
     return utc_datetime.replace(tzinfo=datetime.timezone.utc).astimezone(tz=None)
+
+
+if len(sys.argv) < 2:
+    print("Not enough arguments. Usage: python script.py [No. of days prior]")
+    sys.exit()
+days_prior = int(sys.argv[1])
+
+
 
 # datetime.datetime.now() without arguments functions like datetime.today() which returns the current local date and time, with tzinfo None.
 local = datetime.datetime.combine(datetime.datetime.now(), datetime.time.min) - datetime.timedelta(days=days_prior)
@@ -96,14 +155,13 @@ all_successful = True
 for course in buffer.courses:
     print(f"==={course['course_code']}===")
     url = f"https://canvas.nus.edu.sg/api/v1/courses/{course['id']}/files"
-    response = requests.get(url, headers=headers, params=params)
+    response = fetch(url)
     if not response.ok:
         print(f"Error: Failed to retrieve files for {course['course_code']}")
         all_successful = False
         print(response.text)
-
     try:
-        files = json.loads(response.text)
+        files: list[CanvasFileObject] = [CanvasFileObject.of(file_data) for file_data in json.loads(response.text)]
     except:
         print(f"Error: Failed to load files for {course['course_code']}")
         all_successful = False
@@ -111,28 +169,27 @@ for course in buffer.courses:
     files_retrieved = False
     for file in files:
         try:        
-            filename = file['display_name']
+            filename = file.display_name
             filepath = Path(os.path.join(DOWNLOAD_DIRECTORY, filename))
 
-            if datetime.datetime.fromisoformat(file['created_at']) >= last_retrieved:
+            if file.created_at >= last_retrieved:
                 files_retrieved = True
-                if (file['locked'] or file['hidden'] or file['locked_for_user']):
+                if (file.locked or file.hidden or file.locked_for_user):
                     print(f"⚠️ '{filename}' is locked or hidden.")
                     metrics.file_locked_count += 1
                     continue
-                if file['id'] in buffer.successful_retrieves and datetime.datetime.fromisoformat(file['updated_at']) <= datetime.datetime.fromisoformat(buffer.successful_retrieves[file['id']]['updated_at']):
+                if file.id in buffer.successful_retrieves and file.updated_at <= buffer.successful_retrieves[file.id].updated_at:
                     print(f"⏭️ '{filename}' downloaded before. Skipping...")
                     continue
-                if file['id'] in buffer.successful_retrieves and datetime.datetime.fromisoformat(file['updated_at']) > datetime.datetime.fromisoformat(buffer.successful_retrieves[file['id']]['updated_at']):
-                    print(f"❗Updates were made to {filename} since {utc_to_local(datetime.datetime.fromisoformat(buffer.successful_retrieves[file['id']]['updated_at'])).strftime(DATETIME_FORMAT)} at {utc_to_local(datetime.datetime.fromisoformat(file['updated_at'])).strftime(DATETIME_FORMAT)}.")
+                if file.id in buffer.successful_retrieves and file.updated_at > buffer.successful_retrieves[file.id].updated_at:
+                    print(f"❗Updates were made to {filename} since {utc_to_local(buffer.successful_retrieves[file.id].updated_at).strftime(DATETIME_FORMAT)} at {utc_to_local(file.updated_at).strftime(DATETIME_FORMAT)}.")
                     metrics.file_updated_count += 1
                 # download file
-                url = file['url']
-                response = requests.get(url, headers=headers)
+                response = requests.get(file.url)
                 print(f"Downloading '{filename}'... ", end='')
                 with open(os.path.join(DOWNLOAD_DIRECTORY, filename), 'wb') as f:
                     f.write(response.content) 
-                buffer.successful_retrieves[file['id']] = { 'id': file['id'], 'updated_at': file['updated_at'] }
+                buffer.successful_retrieves[file.id] = DownloadRecord(file.id, file.updated_at)
                 metrics.file_downloaded_count += 1
                 print("Downloaded ✅")
 
