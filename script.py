@@ -149,14 +149,14 @@ def setup():
         return response is not None and response.ok
 
     def is_valid_course(raw_course):
-        return raw_course.get('id') and raw_course('course_code')
+        return raw_course.get('id') and raw_course.get('course_code')
 
     def save_token(access_token):
         with open('.env', 'w') as f:
             f.write(f'ACCESS_TOKEN={access_token}')
 
 
-    print("Setup:")
+    print("Setup")
     print()
     access_token = os.getenv("ACCESS_TOKEN")
     token_was_entered = not access_token
