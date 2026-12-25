@@ -157,15 +157,16 @@ def setup():
 
 
     print("Setup")
-    print()
+    print("-----")
     access_token = os.getenv("ACCESS_TOKEN")
     token_was_entered = not access_token
 
     if not access_token or not is_valid_token(access_token):
-        access_token = input("Input Canvas LMS access token:").strip()
+        access_token = getpass.getpass("Input Canvas LMS access token (input text won't be shown): ").strip()
         token_was_entered = True
         if not access_token:
             raise ValueError("A Canvas LMS access token is required for setup.")
+        print()
 
     # fetch courses
     headers = {"Authorization": f"Bearer {access_token}"}
